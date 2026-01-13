@@ -1,10 +1,3 @@
-//
-//  Math.swift
-//  ParticleLife
-//
-//  Created by Andrey Karpets on 26.10.2025.
-//
-
 import Foundation
 
 extension float2x2 {
@@ -63,30 +56,4 @@ extension float4x4 {
 		return result
 	}
 	
-}
-
-extension Vector2 {
-
-	func normalized() -> Vector2 {
-		simd.normalize(self)
-	}
-
-	func toAngle() -> Float {
-		atan2(self.y, self.x)
-	}
-
-	func lenght() -> Float {
-		length(self)
-	}
-
-	func lenghtSquared() -> Float {
-		length_squared(self)
-	}
-}
-
-extension Vector2 {
-
-	static func from(angle: Float, radius: Float = 1) -> Vector2 {
-		return radius * Vector2(cosf(angle), sinf(angle))
-	}
 }

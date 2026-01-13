@@ -7,7 +7,6 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		9F61E8E52EF6EC4B0092F824 /* ParticleSimulator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F61E8E42EF6EC4B0092F824 /* ParticleSimulator.swift */; };
 		9F75A11B2EAE408F0094543C /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F75A11A2EAE408F0094543C /* AppDelegate.swift */; };
 		9F75A11D2EAE408F0094543C /* GameViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F75A11C2EAE408F0094543C /* GameViewController.swift */; };
 		9F75A1212EAE408F0094543C /* Shaders.metal in Sources */ = {isa = PBXBuildFile; fileRef = 9F75A1202EAE408F0094543C /* Shaders.metal */; };
@@ -16,14 +15,15 @@
 		9F75A12F2EAE41DA0094543C /* Types.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F75A12E2EAE41DA0094543C /* Types.swift */; };
 		9F75A1312EAE43130094543C /* Renderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F75A1302EAE43130094543C /* Renderer.swift */; };
 		9F75A1332EAE43CD0094543C /* Math.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F75A1322EAE43CD0094543C /* Math.swift */; };
+		9F85213A2F12C66E00033D9F /* ParticleKind+Color.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F8521392F12C66400033D9F /* ParticleKind+Color.swift */; };
+		9F85213C2F13A08C00033D9F /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F85213B2F13A08100033D9F /* SettingsView.swift */; };
 		9F8B26172F0E13A200962286 /* SeededRandomGenerator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F8B26162F0E13A200962286 /* SeededRandomGenerator.swift */; };
-		9F9A08962F019155002F52A3 /* SpatialGrid.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F9A08952F019155002F52A3 /* SpatialGrid.swift */; };
+		9F8B26192F0E77BA00962286 /* MetalView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F8B26182F0E77BA00962286 /* MetalView.swift */; };
+		9F8B261B2F0E7FA400962286 /* MetalDevice.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F8B261A2F0E7FA400962286 /* MetalDevice.swift */; };
 		9F9A08982F03860C002F52A3 /* CustomRenderTarget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F9A08972F03860C002F52A3 /* CustomRenderTarget.swift */; };
-		9FE581E92F0B7A4700EF04A4 /* ComputeShader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FE581E82F0B7A4700EF04A4 /* ComputeShader.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-		9F61E8E42EF6EC4B0092F824 /* ParticleSimulator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ParticleSimulator.swift; sourceTree = "<group>"; };
 		9F75A1172EAE408F0094543C /* ParticleLife.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ParticleLife.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		9F75A11A2EAE408F0094543C /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		9F75A11C2EAE408F0094543C /* GameViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameViewController.swift; sourceTree = "<group>"; };
@@ -35,10 +35,12 @@
 		9F75A12E2EAE41DA0094543C /* Types.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Types.swift; sourceTree = "<group>"; };
 		9F75A1302EAE43130094543C /* Renderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Renderer.swift; sourceTree = "<group>"; };
 		9F75A1322EAE43CD0094543C /* Math.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Math.swift; sourceTree = "<group>"; };
+		9F8521392F12C66400033D9F /* ParticleKind+Color.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ParticleKind+Color.swift"; sourceTree = "<group>"; };
+		9F85213B2F13A08100033D9F /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		9F8B26162F0E13A200962286 /* SeededRandomGenerator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SeededRandomGenerator.swift; sourceTree = "<group>"; };
-		9F9A08952F019155002F52A3 /* SpatialGrid.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpatialGrid.swift; sourceTree = "<group>"; };
+		9F8B26182F0E77BA00962286 /* MetalView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetalView.swift; sourceTree = "<group>"; };
+		9F8B261A2F0E7FA400962286 /* MetalDevice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetalDevice.swift; sourceTree = "<group>"; };
 		9F9A08972F03860C002F52A3 /* CustomRenderTarget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CustomRenderTarget.swift; sourceTree = "<group>"; };
-		9FE581E82F0B7A4700EF04A4 /* ComputeShader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComputeShader.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -71,21 +73,22 @@
 		9F75A1192EAE408F0094543C /* ParticleLife */ = {
 			isa = PBXGroup;
 			children = (
+				9F75A1302EAE43130094543C /* Renderer.swift */,
+				9F85213B2F13A08100033D9F /* SettingsView.swift */,
+				9F8521392F12C66400033D9F /* ParticleKind+Color.swift */,
 				9F75A11A2EAE408F0094543C /* AppDelegate.swift */,
 				9F75A11C2EAE408F0094543C /* GameViewController.swift */,
-				9F75A1202EAE408F0094543C /* Shaders.metal */,
-				9FE581E82F0B7A4700EF04A4 /* ComputeShader.swift */,
+				9F8B26182F0E77BA00962286 /* MetalView.swift */,
+				9F8B261A2F0E7FA400962286 /* MetalDevice.swift */,
 				9F75A1222EAE408F0094543C /* ShaderTypes.h */,
+				9F75A1202EAE408F0094543C /* Shaders.metal */,
+				9F75A12E2EAE41DA0094543C /* Types.swift */,
+				9F8B26162F0E13A200962286 /* SeededRandomGenerator.swift */,
+				9F75A1322EAE43CD0094543C /* Math.swift */,
+				9F9A08972F03860C002F52A3 /* CustomRenderTarget.swift */,
 				9F75A1232EAE40910094543C /* Assets.xcassets */,
 				9F75A1252EAE40910094543C /* Main.storyboard */,
 				9F75A1282EAE40910094543C /* ParticleLife.entitlements */,
-				9F75A12E2EAE41DA0094543C /* Types.swift */,
-				9F75A1302EAE43130094543C /* Renderer.swift */,
-				9F8B26162F0E13A200962286 /* SeededRandomGenerator.swift */,
-				9F75A1322EAE43CD0094543C /* Math.swift */,
-				9F61E8E42EF6EC4B0092F824 /* ParticleSimulator.swift */,
-				9F9A08972F03860C002F52A3 /* CustomRenderTarget.swift */,
-				9F9A08952F019155002F52A3 /* SpatialGrid.swift */,
 			);
 			path = ParticleLife;
 			sourceTree = "<group>";
@@ -160,15 +163,16 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				9F9A08962F019155002F52A3 /* SpatialGrid.swift in Sources */,
+				9F8B26192F0E77BA00962286 /* MetalView.swift in Sources */,
+				9F8B261B2F0E7FA400962286 /* MetalDevice.swift in Sources */,
 				9F75A1212EAE408F0094543C /* Shaders.metal in Sources */,
-				9FE581E92F0B7A4700EF04A4 /* ComputeShader.swift in Sources */,
 				9F9A08982F03860C002F52A3 /* CustomRenderTarget.swift in Sources */,
-				9F61E8E52EF6EC4B0092F824 /* ParticleSimulator.swift in Sources */,
 				9F8B26172F0E13A200962286 /* SeededRandomGenerator.swift in Sources */,
 				9F75A11D2EAE408F0094543C /* GameViewController.swift in Sources */,
+				9F85213A2F12C66E00033D9F /* ParticleKind+Color.swift in Sources */,
 				9F75A12F2EAE41DA0094543C /* Types.swift in Sources */,
 				9F75A1312EAE43130094543C /* Renderer.swift in Sources */,
+				9F85213C2F13A08C00033D9F /* SettingsView.swift in Sources */,
 				9F75A11B2EAE408F0094543C /* AppDelegate.swift in Sources */,
 				9F75A1332EAE43CD0094543C /* Math.swift in Sources */,
 			);
@@ -313,7 +317,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = ParticleLife/ParticleLife.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
-				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;
@@ -346,7 +350,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = ParticleLife/ParticleLife.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
-				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;

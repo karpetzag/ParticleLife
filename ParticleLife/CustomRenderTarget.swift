@@ -1,10 +1,3 @@
-//
-//  CustomRenderTarget.swift
-//  ParticleLife
-//
-//  Created by Andrey Karpets on 30.12.2025.
-//
-
 import MetalKit
 
 class CustomRenderTarget {
@@ -45,7 +38,7 @@ class CustomRenderTarget {
 		)
 		descriptor.usage = usage
 		let texture = device.makeTexture(descriptor: descriptor)
-		texture?.label = "Render target"
+		texture?.label = "Custom render target"
 		return texture
 	}
 }

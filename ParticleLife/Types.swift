@@ -114,10 +114,4 @@ extension Vertex {
 	init(x: Float, y: Float, textureCoords: simd_float2) {
 		self.init(position: simd_float4(x, y, 0, 1), textureCoords: textureCoords)
 	}
-	
-	
-	mutating
-	func applyMatrix(_ m: float4x4) {
-		self.position = m * self.position
-	}
 }

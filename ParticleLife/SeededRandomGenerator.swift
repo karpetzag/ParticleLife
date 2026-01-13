@@ -1,10 +1,3 @@
-//
-//  RandomGenerator.swift
-//  ParticleLife
-//
-//  Created by Andrey Karpets on 07.01.2026.
-//
-
 import Foundation
 
 class SeededRandomGenerator {

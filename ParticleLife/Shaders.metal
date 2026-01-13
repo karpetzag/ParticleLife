@@ -1,12 +1,3 @@
-//
-//  Shaders.metal
-//  ParticleLife
-//
-//  Created by Andrey Karpets on 26.10.2025.
-//
-
-// File for Metal kernel and shader functions
-
 #include <metal_stdlib>
 #include <simd/simd.h>
 
@@ -19,7 +10,7 @@ typedef struct
 {
     float4 position [[position]];
     float4 color;
-	float2 offset [[user(locn0)]];
+	float2 offset;
 } ColorInOut;
 
 typedef struct
@@ -34,7 +25,7 @@ typedef struct {
 	int cellX;
 	int cellY;
 	
-}CellInfo;
+} CellInfo;
 
 constant int triangleIndices[6] = { 0, 1, 2, 3, 2, 1 };
 constant float2 vertexPositions[4] = {
@@ -44,20 +35,53 @@ constant float2 vertexPositions[4] = {
 	{1.f, 1.f}
 };
 
-float3 tonemap(float3 c, float exposure) {
+float luminance(float3 v)
+{
+	return dot(v, float3(0.2126f, 0.7152f, 0.0722f));
+}
+
+float3 reinhard_jodie(float3 v)
+{
+	float l = luminance(v);
+	float3 tv = v / (1.0f + v);
+	return mix(v / (1.0f + l), tv, tv);
+}
+
+float3 reinhard(float3 c, float exposure) {
 	c *= exposure;
 	return c / (1.0 + c);
 }
 
-float3 tonemapFilmic(float3 x) {
-	const float A = 0.15;
-	const float B = 0.50;
-	const float C = 0.10;
-	const float D = 0.20;
-	const float E = 0.02;
-	const float F = 0.30;
+float3 uncharted2_tonemap_partial(float3 x)
+{
+	float A = 0.15f;
+	float B = 0.50f;
+	float C = 0.10f;
+	float D = 0.20f;
+	float E = 0.02f;
+	float F = 0.30f;
+	return ((x*(A*x+C*B)+D*E)/(x*(A*x+B)+D*F))-E/F;
+}
 
-	return ((x*(A*x+C*B)+D*E)/(x*(A*x+B)+D*F)) - E/F;
+float3 aces_approx(float3 v)
+{
+	v *= 0.6f;
+	float a = 2.51f;
+	float b = 0.03f;
+	float c = 2.43f;
+	float d = 0.59f;
+	float e = 0.14f;
+	return clamp((v*(a*v+b))/(v*(c*v+d)+e), 0.0f, 1.0f);
+}
+
+float3 uncharted2_filmic(float3 v)
+{
+	float exposure_bias = 2.0f;
+	float3 curr = uncharted2_tonemap_partial(v * exposure_bias);
+
+	float3 W = float3(11.2f);
+	float3 white_scale = float3(1.0f) / uncharted2_tonemap_partial(W);
+	return curr * white_scale;
 }
 
 vertex QuadInOut quadVertexShader(uint vertex_id [[vertex_id]],
@@ -70,10 +94,14 @@ vertex QuadInOut quadVertexShader(uint vertex_id [[vertex_id]],
 	return out;
 }
 
-fragment float4 quadToneMapFragmentShader(QuadInOut in [[stage_in]], texture2d<float> colorMap) {
-	sampler s;
+fragment float4 quadToneMapFragmentShader(
+										  QuadInOut in [[stage_in]],
+										  texture2d<float> colorMap
+										  )
+{
+	constexpr sampler s;
 	float4 color = colorMap.sample(s, in.texCoords);
-	return float4(tonemap(color.rgb, 2.0), color.a);
+	return float4(aces_approx(color.rgb), color.a);
 }
 
 fragment float4 quadFragmentShader(QuadInOut in [[stage_in]], texture2d<float> colorMap) {
@@ -83,9 +111,11 @@ fragment float4 quadFragmentShader(QuadInOut in [[stage_in]], texture2d<float> c
 }
 
 vertex ColorInOut glowVertexShader(
-								  constant Particle* in [[buffer(0)]],
-								  uint vertex_id [[vertex_id]],
-								  constant Uniforms2d &uniforms [[buffer(1)]]
+								   constant Particle* in [[buffer(0)]],
+								   uint vertex_id [[vertex_id]],
+								   constant Uniforms2d &uniforms [[buffer(1)]],
+								   constant float4 *colors [[buffer(2)]],
+								   constant float &radiusMultiplier [[buffer(3)]]
 								  )
 {
 	auto particleIndex = vertex_id / 6;
@@ -96,24 +126,26 @@ vertex ColorInOut glowVertexShader(
 	
 	auto particle = in[particleIndex];
 	
-	auto position = vertexOffset * uniforms.particleRadius * 5 + particle.position;
+	auto position = vertexOffset * uniforms.particleRadius * radiusMultiplier + particle.position;
 	
 	out.position = uniforms.projectionMatrix * float4(position.x, position.y, 1, 1);
-	out.color = particle.color;
+	out.color = colors[particle.kind];
 	out.offset = vertexOffset;
 	return out;
 }
 
-fragment float4 glowFragmentShader(ColorInOut in [[stage_in]], constant Uniforms2d &uniforms [[buffer(0)]])
+fragment float4 glowFragmentShader(ColorInOut in [[stage_in]])
 {
 	auto l = length(in.offset);
-	auto alpha = exp(-8.0 * l * l) / 3;
+	auto alpha = exp(-(l * l) * 10) / 8;
 	return in.color * float4(1.0, 1.0, 1.0, alpha);
 }
 
 vertex ColorInOut vertexShader(constant Particle* in [[buffer(0)]],
 							   uint vertex_id [[vertex_id]],
-                               constant Uniforms2d & uniforms [[ buffer(1) ]])
+                               constant Uniforms2d & uniforms [[ buffer(1) ]],
+							   constant float4 *colors [[buffer(2)]]
+							   )
 {
 	auto particleIndex = vertex_id / 6;
 	
@@ -127,7 +159,7 @@ vertex ColorInOut vertexShader(constant Particle* in [[buffer(0)]],
 	float4 resultPosition = float4(positionWithOffset.x, positionWithOffset.y, 1, 1);
 	
     out.position = uniforms.projectionMatrix * resultPosition;
-	out.color = particle.color;
+	out.color = colors[particle.kind];
 	out.offset = vertexOffset;
     return out;
 }
@@ -142,12 +174,11 @@ fragment float4 fragmentShader(ColorInOut in [[stage_in]],
     return color;
 }
 
-
 void kernel prefixSumKernel(
-								constant uint *input[[buffer(0)]],
-								device uint *output[[buffer(1)]],
-								constant uint &stepSize[[buffer(2)]],
-								uint positionInGrid [[thread_position_in_grid]])
+							constant uint *input[[buffer(0)]],
+							device uint *output[[buffer(1)]],
+							constant uint &stepSize[[buffer(2)]],
+							uint positionInGrid [[thread_position_in_grid]])
 {
 	if(positionInGrid < stepSize) {
 		output[positionInGrid] = input[positionInGrid];
@@ -155,7 +186,6 @@ void kernel prefixSumKernel(
 		output[positionInGrid] = input[positionInGrid - stepSize] + input[positionInGrid];
 	}
 }
-
 
 CellInfo calculateCellInfo(simd_float2 position, simd_uint2 gridSize, float cellSize)
 {
@@ -189,42 +219,16 @@ void kernel sortParticlesKernel(uint id [[thread_position_in_grid]],
 	auto indexInBin = atomic_fetch_add_explicit(&counters[cellInfo.cellIndex], 1u, memory_order_relaxed);
 	auto newParticleIndex = prefixInfo[cellInfo.cellIndex] + indexInBin;
 	output[newParticleIndex] = particle;
-//	auto binIndex = counters[cellInfo.cellIndex];
-//	
-//	let indexInBin = atomicAdd(&binSize[binIndex], 1);
-//
-//		// Write the particle into the sorted array
-//	let newParticleIndex = binOffset[binIndex] + indexInBin;
-//	destination[newParticleIndex] = particle;
-	
-//	if (globalOffset >= 512) {
-//		metal::os_log_default.log_error(
-//		"Sort, offset %d,  id %d, size %f, gw %d, gh %d, cellIndex %d", globalOffset, id, cellSize, gridSize.x, gridSize.y, cellInfo.cellIndex
-//		);
-//	}
-//	auto localOffset = atomic_fetch_add_explicit(&counters[globalOffset], 1, memory_order_relaxed);
-	// output[globalOffset + localOffset] = particle;
 }
 
-float remap(float value, float min1, float max1, float min2, float max2) {
-	return ((value - min1) / (max1 - min1)) * (max2 - min2) + min2;
-}
-
-void kernel calculateParticlesInCells(device atomic_uint *output [[buffer(0)]],
-									  uint id [[thread_position_in_grid]],
-									  constant Particle *particles [[buffer(1)]],
-									  constant simd_uint2 &gridSize[[buffer(2)]],
-									  constant float &cellSize[[buffer(3)]]) {
+void kernel calculateParticlesInCellsKernel(device atomic_uint *output [[buffer(0)]],
+											uint id [[thread_position_in_grid]],
+											constant Particle *particles [[buffer(1)]],
+											constant simd_uint2 &gridSize[[buffer(2)]],
+											constant float &cellSize[[buffer(3)]]) {
 	auto particle = particles[id];
 	auto cellInfo = calculateCellInfo(particle.position, gridSize, cellSize);
-	
-//	if (particle.position.x < 0 || particle.position.x >= 2400 || particle.position.y < 0 || particle.position.y >= 1600) {
-//		metal::os_log_default.log_error(
-//			"Calc, x %f y%f", particle.position.x, particle.position.y
-//		);
-//	}
-	
-	
+
 	atomic_fetch_add_explicit(&output[cellInfo.cellIndex + 1], 1u, memory_order_relaxed);
 }
 
@@ -239,6 +243,7 @@ void kernel calculateForceKernel(uint id [[thread_position_in_grid]],
 	auto cellSize = params.cellSize;
 	auto gridSizeWidth = int(params.gridSize.x);
 	auto gridSizeHeight = int(params.gridSize.y);
+	float friction = params.friction;
 	
 	auto canvasWidth = params.screenSize.x;
 	auto canvasHeight = params.screenSize.y;
@@ -248,11 +253,6 @@ void kernel calculateForceKernel(uint id [[thread_position_in_grid]],
 	auto cellX = cellInfo.cellX;
 	auto cellY = cellInfo.cellY;
 	
-//	int minX = max(cellX - 1, 0);
-//	int maxX = min(cellX + 1, gridSizeWidth - 1);
-//	int minY = max(cellY - 1, 0);
-//	int maxY = min(cellY + 1, gridSizeHeight - 1);
-	
 	int minX = cellX - 1;
 	int maxX = cellX + 1;
 	int minY = cellY - 1;
@@ -261,6 +261,12 @@ void kernel calculateForceKernel(uint id [[thread_position_in_grid]],
 	auto positionBase = particle.kind * params.kindCount;
 	
 	float2 totalForce = float2(0, 0);
+	
+	float density = 0.0;
+	float2 pressureForce = 0.0;
+	float halfCanvasWidth = canvasWidth * 0.5;
+	float halfCanvasHeight = canvasHeight * 0.5;
+	
 	for (int x = minX; x <= maxX; x++) {
 		for (int y = minY; y <= maxY; y++) {
 			auto realX = (x + gridSizeWidth) % gridSizeWidth;
@@ -274,37 +280,47 @@ void kernel calculateForceKernel(uint id [[thread_position_in_grid]],
 				if (i == int(id)) {
 					continue;
 				}
-				
+								
 				auto anotherParticle = particles[i];
 				auto force = forces[positionBase + anotherParticle.kind];
 				
 				auto r = anotherParticle.position - particle.position;
 				
-				if (abs(r.x) > canvasWidth * 0.5) {
+				if (abs(r.x) > halfCanvasWidth) {
 					r.x -= sign(r.x) * canvasWidth;
 				}
 				
-				if (abs(r.y) > canvasHeight * 0.5) {
+				if (abs(r.y) > halfCanvasHeight) {
 					r.y -= sign(r.y) * canvasHeight;
 				}
 				
-				auto distance = length(r);
-				if (distance > 0 && distance < force.maxRadius) {
-					auto n = r / distance;
+				float dist2 = dot(r, r);
+				float maxR2 = force.maxRadius * force.maxRadius;
+
+				if (dist2 > 0 && dist2 < maxR2) {
+					float invDist = rsqrt(dist2);
+					float distance = dist2 * invDist;
+					float2 n = r * invDist;
 					auto attractionK = distance / force.maxRadius;
 					totalForce += n * force.strength * (1 - attractionK);
-					if (distance < force.minRadius) {
-						auto k = (1 - distance / force.minRadius);
-						totalForce -= n * force.collisionStrength * k;
-					}
+					
+					float minR = force.minRadius;
+					float repolsiveK = clamp((minR - distance) / minR, 0.0, 1.0);
+					totalForce -= n * force.collisionStrength * repolsiveK;
+					
+					float w = max(0.0, 1.0 - distance / params.pressureRadius);
+					density += w;
+					pressureForce -= n * w;
 				}
 			}
 		}
 	}
-
+	
+	float pressure = max(0.0, density - params.pressureLimit);
+	totalForce += params.pressureStrength * pressure * pressureForce;
 	
 	particle.velocity += totalForce * params.dt;
-	particle.velocity *= 0.95;
+	particle.velocity *= friction;
 	
 	particles[id] = particle;
 }
@@ -327,20 +343,12 @@ void kernel updatePositionKernel(uint id [[thread_position_in_grid]],
 	auto width = params.screenSize.x;
 	auto height = params.screenSize.y;
 	
-	if (particle.position.x < 0) {
-		particle.position.x += width;
-	}
-
-	if (particle.position.x >= width) {
-		particle.position.x -= width;
+	if (particle.position.x < 0 || particle.position.x >= width) {
+		particle.position.x = clamp(particle.position.x - floor(particle.position.x / width) * width, 0.0, width - 1);
 	}
 	
-	if (particle.position.y < 0) {
-		particle.position.y += height;
-	}
-	
-	if (particle.position.y >= height) {
-		particle.position.y -= height;
+	if (particle.position.y < 0 || particle.position.y >= height) {
+		particle.position.y = clamp(particle.position.y - floor(particle.position.y / height) * height, 0.0, height - 1);
 	}
 	
 	particles[id] = particle;

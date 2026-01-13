@@ -1,10 +1,3 @@
-//
-//  AppDelegate.swift
-//  ParticleLife
-//
-//  Created by Andrey Karpets on 26.10.2025.
-//
-
 import Cocoa
 
 @main

@@ -1,93 +1,66 @@
-//
-//  Renderer.swift
-//  ParticleLife
-//
-//  Created by Andrey Karpets on 26.10.2025.
-//
-
 import MetalKit
 
-class BufferManager {
+class SimulationSettings {
 	
-	var currentParticleBuffer: MTLBuffer {
-		particleBuffers[bufferIndex]
-	}
+	var isPaused: Bool = false
 	
-	private var bufferIndex = 0
+	var pressureRadius: Float = 100
+	var pressureLimit: Float = 200
+	var pressureStrength: Float = 0
 	
-	private var particleBuffers = [MTLBuffer]()
-	private var uniformsBuffers = [MTLBuffer]()
+	var friction: Float = 0.9
 	
-	init(device: MTLDevice, capacity: Int) {
-		for _ in 0..<capacity {
-			let buffer = device.makeBuffer(length: MemoryLayout<Particle>.stride * 15_000)!
-			particleBuffers.append(buffer)
-		}
-	}
+	var particleRadius: Float = 2
 	
-	func nextBuffer() {
-		bufferIndex = (bufferIndex + 1) % particleBuffers.count
-	}
-}
+	var isGlowEnabled = true
+	var glowSize: Float = 5
 
-extension ParticleKind: CaseIterable {
+	static let particlesCount = 80_000
+	static let maxInteractionRadius: Float = 64
 	
-	public static var allCases: [ParticleKind] = [.red, .green, .blue, .white, .purple, .yellow]
-	
-		var color: Color {
-			switch self {
-				case .green:
-					return Color(0, 1, 0, 1)
-				case .red:
-					return Color(1, 0, 0, 1)
-				case .white:
-					return Color(0.3, 0.5, 0.9, 1)
-				case .blue:
-					return Color(0, 1, 1, 1)
-				case .purple:
-					return Color(1, 0, 1, 1)
-//				case .cyan:
-//					return Color(0, 1, 1, 1)
-				case .yellow:
-					return Color(1, 1, 0, 1)
-//				case .some:
-//					return Color(0.6, 0.5, 0.9, 1)
-				@unknown default:
-					return Color(0, 0, 0, 1)
-			}
-		}
+	static let farDistanceRange: ClosedRange<Float> = 32...maxInteractionRadius
+	static let farForceRange: ClosedRange<Float> = 1...15
+	static let closeDistanceRange: ClosedRange<Float> = 16...32
+	static let repolsiveForceMultiplier: Float = 2
 }
 
 class Renderer: NSObject {
 	
-	 private let rng = SeededRandomGenerator(seed: UInt64.random(in: .min...UInt64.max))
-	//private let rng = SeededRandomGenerator(seed: 15393151048178072114)
+	var simulationSettings = SimulationSettings()
 	
-	private let screenSize = Size(2400, 1600)
+	private let rng = SeededRandomGenerator(seed: UInt64.random(in: .min...UInt64.max))
+	// private let rng = SeededRandomGenerator(seed: 4424139870435495037)
 	
-	var onPrepareNextFrameHandler: ((_ time: Float) -> [Particle])?
-	var onScreenSizeChangeHander: (() -> Void)?
+	private let screenSize = Size(1920, 1920)
 
 	private let view: MTKView
 	
+	private let framesInFlight = 3
+	private lazy var semaphore = DispatchSemaphore(value: framesInFlight)
+	private var frameIndex = 0
+
+	private lazy var forcesBuffers: [MTLBuffer] = {
+		let size = ParticleKind.allCases.count * ParticleKind.allCases.count * MemoryLayout<Force>.stride
+		var buffers = [MTLBuffer]()
+		for _ in 0..<framesInFlight {
+			let buffer = device.makeBuffer(length: size)
+			buffers.append(buffer)
+		}
+		return buffers
+	}()
+	
 	private let commandQueue: MTLCommandQueue
-	private let device: MTLDevice
 	private let particlesPSO: MTLRenderPipelineState
 	private let glowPSO: MTLRenderPipelineState
 	private let quadPSO: MTLRenderPipelineState
 	private let quadWithToneMappingPSO: MTLRenderPipelineState
 
 	private var projectionMatrix: float4x4 = .identity
-	
-	private let semaphore = DispatchSemaphore(value: 1)
-	
+		
 	private var time = CACurrentMediaTime()
-	private let bufferManager: BufferManager
 	
-	private var glowOffscreenRT: CustomRenderTarget?
-	private var mainOffscreenRT: CustomRenderTarget?
-
-	var maxRadius: Float = 80
+	private lazy var glowOffscreenRT = CustomRenderTarget(size: screenSize, device: device.mtlDevice, pixelFormat: .rgba16Float)
+	private lazy var mainOffscreenRT = CustomRenderTarget(size: screenSize, device: device.mtlDevice, pixelFormat: .rgba16Float)
 	
 	private let computePrefixSumPSO: MTLComputePipelineState
 	private let calculateNumberOfParticlesInGridCellsPSO: MTLComputePipelineState
@@ -97,98 +70,122 @@ class Renderer: NSObject {
 	private let calculatePositionsPSO: MTLComputePipelineState
 	private let copyBufferPSO: MTLComputePipelineState
 	
-	private var numberOfParticlesPerCellBuffer: MTLBuffer!
-	private var counterPerCellBuffer: MTLBuffer!
-	private var particlesIndexOffsetsWrite: MTLBuffer!
-	private var sortedParticlesBuffer: MTLBuffer!
-	private var particlesBuffer: MTLBuffer!
-		
-	private var forcesBuffer: MTLBuffer!
+	// Holds number of particles of each grid cell
+	private var numberOfParticlesPerCellBuffer: MTLBuffer
 	
-	private var forces = Array(repeating: Force(), count: ParticleKind.allCases.count * ParticleKind.allCases.count)
+	// Holds number of sorted particles in each cell during sorting phase
+	private var counterPerCellBuffer: MTLBuffer
 	
-	private lazy var particles: [Particle] = {
-		var result = [Particle]()
-		for i in 0..<64_000 {
-			let x = rng.randomInt(in: 100...2300)
-			let y = rng.randomInt(in: 100...1500)
-			let type = rng.randomValue(&ParticleKind.allCases)// ParticleKind.allCases.randomElement() ?? .red
-			let p = Particle(
-				position: Vector2(Float(x), Float(y)),
-				velocity: Vector2.zero,
-				color: type.color,
-				kind: type
-			)
-			result.append(p)
-		}
-		return result
-	}()
-
-	private var needsToReallocteBuffers = true
+	// Temp. buffer for prefix sum
+	private var particlesIndexOffsetsTempBuffer: MTLBuffer
+	
+	// Sorted particlies
+	private var sortedParticlesBuffer: MTLBuffer
+	
+	// Initial particlies
+	private var particlesBuffer: MTLBuffer
+			
+	private var colors = ParticleKind.allCases.map { $0.color }
+	
+	private let device = MetalDevice()
+	
+	private let gridCellsInWidth: Int
+	private let gridCellsInHeight: Int
+	private let totalCellsInGrid: Int
+	
+	// Used in prefix sum, +1 for first element (always zero)
+	private let offsetsCount: Int
+	
+	private lazy var forces = Self.makeForces(rng: rng)
 	
 	init(view: MTKView) {
 		self.view = view
-		view.clearColor = MTLClearColor(red: 0.1, green: 0.2, blue: 0.2, alpha: 1)
-		let device = MTLCreateSystemDefaultDevice()!
-		commandQueue = device.makeCommandQueue()!
+		view.clearColor = MTLClearColor(red: 0.0, green: 0.0, blue: 0.0, alpha: 1)
+		view.device = device.mtlDevice
+		view.colorPixelFormat = .bgra8Unorm_srgb
+		commandQueue = device.mtlDevice.makeCommandQueue()!
 		
 		particlesPSO = Self.makePSO(
 			vertextFunctionName: "vertexShader",
 			fragmentFunctionName: "fragmentShader",
-			device: device,
+			device: device.mtlDevice,
 			view: view,
 			pixelFormat: .rgba16Float
 		)
 		glowPSO = Self.makePSO(
 			vertextFunctionName: "glowVertexShader",
 			fragmentFunctionName: "glowFragmentShader",
-			device: device,
+			device: device.mtlDevice,
 			view: view,
 			pixelFormat: .rgba16Float
 		)
 		
-		quadPSO = Self.makePSO(vertextFunctionName: "quadVertexShader", fragmentFunctionName: "quadFragmentShader",  device: device, view: view)
-		quadWithToneMappingPSO = Self.makePSO(vertextFunctionName: "quadVertexShader", fragmentFunctionName: "quadToneMapFragmentShader", device: device, view: view)
+		quadPSO = Self.makePSO(
+			vertextFunctionName: "quadVertexShader",
+			fragmentFunctionName: "quadFragmentShader",
+			device: device.mtlDevice,
+			view: view
+		)
 		
-		let library = device.makeDefaultLibrary()
-		let computeFunction = library?.makeFunction(name: "prefixSumKernel")
-		computePrefixSumPSO = try! device.makeComputePipelineState(function: computeFunction!)
-		
-		let calculateParticlesInCellsFunction = library?.makeFunction(name: "calculateParticlesInCells")
-		calculateNumberOfParticlesInGridCellsPSO = try! device.makeComputePipelineState(function: calculateParticlesInCellsFunction!)
+		quadWithToneMappingPSO = Self.makePSO(
+			vertextFunctionName: "quadVertexShader",
+			fragmentFunctionName: "quadToneMapFragmentShader",
+			device: device.mtlDevice,
+			view: view,
+			pixelFormat: .rgba16Float
+		)
 
-		let sortParticlesFunction = library?.makeFunction(name: "sortParticlesKernel")
-		sortParticlesPSO = try! device.makeComputePipelineState(function: sortParticlesFunction!)
+		computePrefixSumPSO = device.makeComputePipelineState(functionName: "prefixSumKernel")
+		calculateNumberOfParticlesInGridCellsPSO = device.makeComputePipelineState(functionName: "calculateParticlesInCellsKernel")
+		sortParticlesPSO = device.makeComputePipelineState(functionName: "sortParticlesKernel")
+		clearCountersPSO = device.makeComputePipelineState(functionName: "clearCountersKernel")
+		calculatePositionsPSO = device.makeComputePipelineState(functionName: "updatePositionKernel")
+		calculateForcesPSO = device.makeComputePipelineState(functionName: "calculateForceKernel")
+		copyBufferPSO = device.makeComputePipelineState(functionName: "copyBufferKernel")
 		
-		let clearCountersFunction = library?.makeFunction(name: "clearCountersKernel")
-		clearCountersPSO = try! device.makeComputePipelineState(function: clearCountersFunction!)
+		let offsetFromSide = 200
+		var particles = [Particle]()
+		for _ in 0..<SimulationSettings.particlesCount {
+			let x = rng.randomInt(in: offsetFromSide...Int(screenSize.width) - offsetFromSide)
+			let y = rng.randomInt(in: offsetFromSide...Int(screenSize.height) - offsetFromSide)
+			let type = rng.randomValue(&ParticleKind.allCases)
+			let position = Vector2(Float(x), Float(y))
+			let p = Particle(
+				position: position,
+				velocity: .zero,
+				kind: type
+			)
+			particles.append(p)
+		}
 		
-		let updatePositionFunction = library?.makeFunction(name: "updatePositionKernel")
-		calculatePositionsPSO = try! device.makeComputePipelineState(function: updatePositionFunction!)
+		particlesBuffer = device.makeBuffer(
+			bytes: particles,
+			length: MemoryLayout<Particle>.stride * particles.count
+		)
+		
+		sortedParticlesBuffer = device.makeBuffer(length: MemoryLayout<Particle>.stride * particles.count)
+				
+		let gridCellsInWidth = Int(ceil(Float(screenSize.x) / SimulationSettings.maxInteractionRadius))
+		let gridCellsInHeight = Int(ceil(Float(screenSize.y) / SimulationSettings.maxInteractionRadius))
+		let totalCellsInGrid = gridCellsInWidth * gridCellsInHeight
 
-		let updateForcesFunction = library?.makeFunction(name: "calculateForceKernel")
-		calculateForcesPSO = try! device.makeComputePipelineState(function: updateForcesFunction!)
+		let offsetsCount = totalCellsInGrid + 1
 		
-		let copyBufferFunction = library?.makeFunction(name: "copyBufferKernel")
-		copyBufferPSO = try! device.makeComputePipelineState(function: copyBufferFunction!)
+		particlesIndexOffsetsTempBuffer = device.makeBuffer(length: MemoryLayout<UInt32>.stride * offsetsCount)
+		numberOfParticlesPerCellBuffer = device.makeBuffer(length: MemoryLayout<UInt32>.stride * offsetsCount)
+		counterPerCellBuffer = device.makeBuffer(length: MemoryLayout<UInt32>.stride * totalCellsInGrid)
 		
-		self.device = device
-		self.bufferManager = BufferManager(device: device, capacity: 2)
+		self.gridCellsInWidth = gridCellsInWidth
+		self.gridCellsInHeight = gridCellsInHeight
+		self.totalCellsInGrid = totalCellsInGrid
+		self.offsetsCount = offsetsCount
+		
 		super.init()
 		
-		reloadForces()
-		
-		particlesBuffer = device.makeBuffer(length: MemoryLayout<Particle>.stride * particles.count)!
-		sortedParticlesBuffer = device.makeBuffer(length: MemoryLayout<Particle>.stride * particles.count)!
-		
-		let testPBuffer = particlesBuffer.contents().bindMemory(to: Particle.self, capacity: particles.count)
-		for i in 0..<particles.count {
-			testPBuffer[i] = particles[i]
-		}
 		view.delegate = self
 	}
 	
-	static func makePSO(
+	private static func makePSO(
 		vertextFunctionName: String,
 		fragmentFunctionName: String,
 		device: MTLDevice,
@@ -199,14 +196,16 @@ class Renderer: NSObject {
 		let descriptor = MTLRenderPipelineDescriptor()
 		let attachment = descriptor.colorAttachments[0]!
 		
-		attachment.isBlendingEnabled = enableBlending
-		attachment.rgbBlendOperation = .add
-		attachment.sourceRGBBlendFactor = .sourceAlpha
-		attachment.destinationRGBBlendFactor = .one
+		if enableBlending {
+			attachment.isBlendingEnabled = enableBlending
+			attachment.rgbBlendOperation = .add
+			attachment.sourceRGBBlendFactor = .sourceAlpha
+			attachment.destinationRGBBlendFactor = .one
 
-		attachment.alphaBlendOperation = .add
-		attachment.sourceAlphaBlendFactor = .one
-		attachment.destinationAlphaBlendFactor = .one
+			attachment.alphaBlendOperation = .add
+			attachment.sourceAlphaBlendFactor = .one
+			attachment.destinationAlphaBlendFactor = .one
+		}
 
 		let library = device.makeDefaultLibrary()!
 		descriptor.vertexFunction = library.makeFunction(name: vertextFunctionName)
@@ -215,23 +214,27 @@ class Renderer: NSObject {
 		return try! device.makeRenderPipelineState(descriptor: descriptor)
 	}
 	
-	func reloadForces() {
+	private static func makeForces(rng: SeededRandomGenerator) -> [Force] {
+		var forces = Array(repeating: Force(), count: ParticleKind.allCases.count * ParticleKind.allCases.count)
 		let forceTableSize = ParticleKind.allCases.count
 		for x in 0..<forceTableSize {
 			for y in 0..<forceTableSize {
 				let position = y * forceTableSize + x;
-				//let s = Float.random(in: 5...15)
-				let s = rng.randomFloat(in: 5...15)
+				let s = rng.randomFloat(in: SimulationSettings.farForceRange)
 				forces[position] = Force(
-					strength: s * (rng.randomBool() || x == y ? 1 : -3),
-					maxRadius: rng.randomFloat(in: maxRadius/2.0...maxRadius),
-					collisionStrength: s * 30,
-					minRadius: rng.randomFloat(in: 16...24)
+					strength: s * (rng.randomBool() ? 1 : -1 * SimulationSettings.repolsiveForceMultiplier),
+					maxRadius: rng.randomFloat(in: SimulationSettings.farDistanceRange),
+					collisionStrength: s * s * 2,
+					minRadius: rng.randomFloat(in: SimulationSettings.closeDistanceRange)
 				)
 			}
 		}
 		
-		forcesBuffer = device.makeBuffer(bytes: &forces, length: MemoryLayout<Force>.stride * forceTableSize * forceTableSize)
+		return forces
+	}
+	
+	func reloadForces() {
+		forces = Self.makeForces(rng: rng)
 	}
 }
 
@@ -239,71 +242,42 @@ extension Renderer: MTKViewDelegate {
 	
 	func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
 		projectionMatrix = makeProjectionMatrix(width: Float(size.width), height: Float(size.height))
-		glowOffscreenRT = CustomRenderTarget(size: screenSize, device: device, pixelFormat: .rgba16Float)
-		mainOffscreenRT = CustomRenderTarget(size: screenSize, device: device, pixelFormat: view.colorPixelFormat)
-
-		onScreenSizeChangeHander?()
-		
-		needsToReallocteBuffers = true
 	}
 	
 	func draw(in view: MTKView) {
 		semaphore.wait()
 		
-		let gridProjectonMatrix = makeProjectionMatrix(width: screenSize.width, height: screenSize.height)
-		
-		let gridCellsInWidth = Int(ceil(Float(screenSize.x) / maxRadius))
-		let gridCellsInHeight = Int(ceil(Float(screenSize.y) / maxRadius))
-		let totalCellsInGrid = gridCellsInWidth * gridCellsInHeight
-
-		let offsetsCount = totalCellsInGrid + 1
-		
-		func reallocateBuffers() {
-			particlesIndexOffsetsWrite = device.makeBuffer(length: MemoryLayout<UInt32>.stride * offsetsCount)!
-			numberOfParticlesPerCellBuffer = device.makeBuffer(length: MemoryLayout<UInt32>.stride * offsetsCount)!
-			
-			let size = MemoryLayout<UInt32>.stride * totalCellsInGrid
-			counterPerCellBuffer = device.makeBuffer(length: size)!
-		}
-		
-		
-		if needsToReallocteBuffers {
-			reallocateBuffers()
-			needsToReallocteBuffers = false
-		}
-		
-		
 		let newTime = CACurrentMediaTime()
 		let dt = newTime - time
 		time = newTime
 		
-		//let particles = self.onPrepareNextFrameHandler?(Float(dt)) ?? []
-		
-		bufferManager.nextBuffer()
-		
-		guard let glowOffscreenRT else {
+		if simulationSettings.isPaused {
 			semaphore.signal()
 			return
 		}
-		
+						
 		let glowOffscreenRPD = glowOffscreenRT.makeRPD(clear: true)
-		let mainOffscreenRPD = mainOffscreenRT!.makeRPD(clear: true)
+		let mainOffscreenRPD = mainOffscreenRT.makeRPD(clear: true)
 		
-		guard let currentDrawable = view.currentDrawable else {
+		guard let currentDrawable = view.currentDrawable,
+			  let buffer = commandQueue.makeCommandBuffer(),
+			  let rpd = view.currentRenderPassDescriptor else {
 			return
 		}
 		
-		guard let buffer = commandQueue.makeCommandBuffer() else {
-			return
-		}
+		frameIndex = (frameIndex + 1) % 3
 		
-		guard let rpd = view.currentRenderPassDescriptor else {
-			return
-		}
-		
-		let threadsPerThreadgroup = 64
+		let threadsPerThreadgroup = 128
 		
 		let computeEndcoder = buffer.makeComputeCommandEncoder()!
+		
+		var maxInteractionRadius = SimulationSettings.maxInteractionRadius
+		let particlesCount = SimulationSettings.particlesCount
+		
+		let forcesBuffer = forcesBuffers[frameIndex].contents().bindMemory(to: Force.self, capacity: forces.count)
+		for (index, force) in forces.enumerated() {
+			forcesBuffer[index] = force
+		}
 		
 		// Clear particles count
 		
@@ -315,25 +289,31 @@ extension Renderer: MTKViewDelegate {
 		)
 		
 		// Calculate number of particles for each grid cell
+		
 		computeEndcoder.setComputePipelineState(calculateNumberOfParticlesInGridCellsPSO)
 		computeEndcoder.setBuffer(numberOfParticlesPerCellBuffer, offset: 0, index: 0)
 		computeEndcoder.setBuffer(particlesBuffer, offset: 0, index: 1)
 		
 		var gridSize = simd_uint2(UInt32(gridCellsInWidth), UInt32(gridCellsInHeight))
 		computeEndcoder.setBytes(&gridSize, length: MemoryLayout<simd_uint2>.stride, index: 2)
-		computeEndcoder.setBytes(&maxRadius, length: MemoryLayout<Float>.stride, index: 3)
+		computeEndcoder.setBytes(&maxInteractionRadius, length: MemoryLayout<Float>.stride, index: 3)
 		
 		computeEndcoder.dispatchThreads(
-			MTLSize(width: particles.count, height: 1, depth: 1),
+			MTLSize(width: particlesCount, height: 1, depth: 1),
 			threadsPerThreadgroup: MTLSize(width: threadsPerThreadgroup, height: 1, depth: 1)
 		)
 
 		// Calculate prefix sum for numberOfParticlesPerCellBuffer
+		// step is 1 since first element in result should be zero, offsetsCount is gridWidth * gridHeight + 1
+		// in the end, readBuffer will contain final result
+		
+		// Final result is array of offsets, ex. [0, 4, 5, 10, 3...].
+		// Index of array is index of grid cell, value is index of particles in sortedParticlesBuffer
 		computeEndcoder.setComputePipelineState(self.computePrefixSumPSO)
 		
 		var step = 1
 		var readBuffer = numberOfParticlesPerCellBuffer
-		var writeBuffer = particlesIndexOffsetsWrite
+		var writeBuffer = particlesIndexOffsetsTempBuffer
 		
 		while step < offsetsCount {
 			computeEndcoder.setBuffer(readBuffer, offset: 0, index: 0)
@@ -368,19 +348,23 @@ extension Renderer: MTKViewDelegate {
 		
 		computeEndcoder.setBuffer(readBuffer, offset: 0, index: 3)
 		computeEndcoder.setBytes(&gridSize, length: MemoryLayout<simd_uint2>.stride, index: 4)
-		computeEndcoder.setBytes(&maxRadius, length: MemoryLayout<Float>.stride, index: 5)
+		computeEndcoder.setBytes(&maxInteractionRadius, length: MemoryLayout<Float>.stride, index: 5)
 		
 		computeEndcoder.dispatchThreads(
-			MTLSize(width: particles.count, height: 1, depth: 1),
+			MTLSize(width: particlesCount, height: 1, depth: 1),
 			threadsPerThreadgroup: MTLSize(width: threadsPerThreadgroup, height: 1, depth: 1)
 		)
 		
 		var simParams = SimulationParams(
 			dt: Float(dt),
-			cellSize: maxRadius,
+			cellSize: maxInteractionRadius,
 			gridSize: gridSize,
 			screenSize: simd_float2(Float(screenSize.x), Float(screenSize.y)),
-			kindCount: uint(ParticleKind.allCases.count)
+			kindCount: uint(ParticleKind.allCases.count),
+			pressureRadius: simulationSettings.pressureRadius,
+			pressureLimit: simulationSettings.pressureLimit,
+			pressureStrength: simulationSettings.pressureStrength,
+			friction: simulationSettings.friction
 		)
 		
 		// Update forces
@@ -389,9 +373,9 @@ extension Renderer: MTKViewDelegate {
 		computeEndcoder.setBuffer(sortedParticlesBuffer, offset: 0, index: 0)
 		computeEndcoder.setBuffer(readBuffer, offset: 0, index: 1)
 		computeEndcoder.setBytes(&simParams, length: MemoryLayout<SimulationParams>.stride, index: 2)
-		computeEndcoder.setBuffer(forcesBuffer, offset: 0, index: 3)
+		computeEndcoder.setBuffer(forcesBuffers[frameIndex], offset: 0, index: 3)
 		computeEndcoder.dispatchThreads(
-			MTLSize(width: particles.count, height: 1, depth: 1),
+			MTLSize(width: particlesCount, height: 1, depth: 1),
 			threadsPerThreadgroup: MTLSize(width: threadsPerThreadgroup, height: 1, depth: 1)
 		)
 		
@@ -401,46 +385,53 @@ extension Renderer: MTKViewDelegate {
 		computeEndcoder.setBuffer(sortedParticlesBuffer, offset: 0, index: 0)
 		computeEndcoder.setBytes(&simParams, length: MemoryLayout<SimulationParams>.stride, index: 1)
 		computeEndcoder.dispatchThreads(
-			MTLSize(width: particles.count, height: 1, depth: 1),
+			MTLSize(width: particlesCount, height: 1, depth: 1),
 			threadsPerThreadgroup: MTLSize(width: threadsPerThreadgroup, height: 1, depth: 1)
 		)
-
 		
 		computeEndcoder.endEncoding()
-		
+
 		guard let particlesRenderEncoder = buffer.makeRenderCommandEncoder(descriptor: glowOffscreenRPD) else {
+			semaphore.signal()
 			return
 		}
 		
+		let gridProjectonMatrix = makeProjectionMatrix(width: screenSize.width, height: screenSize.height)
 		var uniforms = Uniforms2d(
 			screenSize: simd_float2(Float(screenSize.width), Float(screenSize.height)),
 			projectionMatrix: gridProjectonMatrix,
-			particleRadius: ParticleSimulator.radius
+			particleRadius: simulationSettings.particleRadius
 		)
 		
-		//MARK: Glow for particles
-		particlesRenderEncoder.setRenderPipelineState(glowPSO)
-		
-		particlesRenderEncoder.setVertexBuffer(sortedParticlesBuffer, offset: 0, index: 0)
-		particlesRenderEncoder.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms2d>.stride, index: 1)
-		
-		particlesRenderEncoder.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms2d>.stride, index: 0)
-		
-		particlesRenderEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: particles.count * 6)
-		
-		//MARK: Particles
+		// Glow for particles
+		if simulationSettings.isGlowEnabled {
+			var glowSize = simulationSettings.glowSize
+			particlesRenderEncoder.setRenderPipelineState(glowPSO)
+			
+			particlesRenderEncoder.setVertexBuffer(sortedParticlesBuffer, offset: 0, index: 0)
+			particlesRenderEncoder.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms2d>.stride, index: 1)
+			particlesRenderEncoder.setVertexBytes(&colors, length: MemoryLayout<Color>.stride * colors.count, index: 2)
+			particlesRenderEncoder.setVertexBytes(&glowSize, length: MemoryLayout<Float>.stride, index: 3)
+
+			particlesRenderEncoder.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms2d>.stride, index: 0)
+			
+			particlesRenderEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: particlesCount * 6)
+			
+		}
+
+		// Particles
 		particlesRenderEncoder.setRenderPipelineState(particlesPSO)
 		
 		particlesRenderEncoder.setVertexBuffer(sortedParticlesBuffer, offset: 0, index: 0)
 		particlesRenderEncoder.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms2d>.stride, index: 1)
-		
+		particlesRenderEncoder.setVertexBytes(&colors, length: MemoryLayout<Color>.stride * colors.count, index: 2)
 		particlesRenderEncoder.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms2d>.stride, index: 0)
 
-		particlesRenderEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: particles.count * 6)
+		particlesRenderEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: particlesCount * 6)
 	
 		particlesRenderEncoder.endEncoding()
 		
-		//MARK: Draw fullscreen quad to main RT + tone mapping
+		// Draw quad to RT + tone mapping
 		
 		let quadEndcoder = buffer.makeRenderCommandEncoder(descriptor: mainOffscreenRPD)!
 		quadEndcoder.setRenderPipelineState(quadWithToneMappingPSO)
@@ -452,24 +443,27 @@ extension Renderer: MTKViewDelegate {
 		quadEndcoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
 		quadEndcoder.endEncoding()
 		
-		///
+		// Draw to main RT
 		
 		let mainScreenEndcoder = buffer.makeRenderCommandEncoder(descriptor: rpd)!
 		mainScreenEndcoder.setRenderPipelineState(quadPSO)
 
-		var mainScreenValues = Quad.quadValuesFromRect(Rect(100, 100, screenSize.width, screenSize.height))
+		let offsetX = (Float(view.drawableSize.width) - screenSize.width) * 0.5
+		let offsetY = (Float(view.drawableSize.height) - screenSize.height) * 0.5
+		var mainScreenValues = Quad.quadValuesFromRect(Rect(offsetX, offsetY, screenSize.width, screenSize.height))
 		
 		var mainScreenUniforms = Uniforms2d(
 			screenSize: simd_float2(Float(view.drawableSize.width), Float(view.drawableSize.height)),
 			projectionMatrix: projectionMatrix,
-			particleRadius: ParticleSimulator.radius
+			particleRadius: simulationSettings.particleRadius
 		)
 		
 		mainScreenEndcoder.setVertexBytes(&mainScreenValues, length: MemoryLayout<Vertex>.stride * 4, index: 0)
 		mainScreenEndcoder.setVertexBytes(&mainScreenUniforms, length: MemoryLayout<Uniforms2d>.stride, index: 1)
-		mainScreenEndcoder.setFragmentTexture(mainOffscreenRT!.texture, index: 0)
+		mainScreenEndcoder.setFragmentTexture(mainOffscreenRT.texture, index: 0)
 		mainScreenEndcoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
 		mainScreenEndcoder.endEncoding()
+	
 		
 		let blitEncoder = buffer.makeBlitCommandEncoder()
 		blitEncoder?.copy(
@@ -477,41 +471,26 @@ extension Renderer: MTKViewDelegate {
 			sourceOffset: 0,
 			to: particlesBuffer,
 			destinationOffset: 0,
-			size: MemoryLayout<Particle>.stride * particles.count
+			size: MemoryLayout<Particle>.stride * particlesCount
 		)
 		blitEncoder?.endEncoding()
+		
 		
 		buffer.present(currentDrawable)
 		buffer.addCompletedHandler { _ in
 			self.semaphore.signal()
-
-
 		}
 		buffer.commit()
-		buffer.waitUntilCompleted()
-	}
-	
-	func printContent<T>(buffer: MTLBuffer, label: String, type: T.Type, count: Int, handler: ((T) -> String)? = nil) {
-		print("-Start print \(label)-")
-		let values = buffer.contents().bindMemory(to: type, capacity: count)
-		var result = [String]()
-		for i in 0..<count {
-			let printVal = handler.map { $0(values[i]) } ?? "\(values[i])"
-			result.append(printVal)
-		}
-		let joinedResults = result.joined(separator: ",")
-		print(joinedResults)
-		print("-Finish print \(label)-")
 	}
 }
 
-extension Renderer {
+private extension Renderer {
 	
-	private func makeProjectionMatrix(target: MTLTexture) -> float4x4 {
+	func makeProjectionMatrix(target: MTLTexture) -> float4x4 {
 		makeProjectionMatrix(width: Float(target.width), height: Float(target.height))
 	}
 
-	private func makeProjectionMatrix(width: Float, height: Float) -> float4x4 {
+	func makeProjectionMatrix(width: Float, height: Float) -> float4x4 {
 		float4x4.makeOrhtoProjectionMatrix(
 			left: 0,
 			right: width,
